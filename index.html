@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Northeast East Monthly Truenat Report Analyzer</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+:root{--blue:#155eef;--ink:#172338;--muted:#68758a;--line:#e4eaf2;--bg:#f3f6fb}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,Arial,sans-serif}
+header{background:linear-gradient(120deg,#102a56,#155eef);color:white;padding:22px 16px}header h1{font-size:clamp(21px,4vw,30px);margin:0 0 5px}header p{margin:0;color:#dce7ff}
+main{max-width:1200px;margin:auto;padding:16px 13px 40px}.card{background:white;border:1px solid var(--line);border-radius:14px;padding:15px;margin-bottom:14px;box-shadow:0 2px 8px #102a5609}
+h2{font-size:17px;margin:0 0 12px}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.small{font-size:12px;color:var(--muted)}
+input,select{border:1px solid var(--line);border-radius:8px;padding:10px;background:white;max-width:100%}button{border:0;border-radius:9px;padding:10px 14px;background:var(--blue);color:white;font-weight:650;cursor:pointer}button.alt{background:#eaf0ff;color:#1746a2}
+#status{margin-top:10px;color:#087e55;font-weight:600}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.kpi{border:1px solid var(--line);border-radius:12px;padding:13px}.kpi small{color:var(--muted)}.kpi b{display:block;font-size:25px;margin-top:4px}
+.filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.field{display:flex;flex-direction:column;gap:5px}.field label{font-size:12px;color:var(--muted)}
+.tablewrap{overflow:auto;max-height:480px;border:1px solid var(--line);border-radius:10px}table{border-collapse:collapse;width:100%;min-width:720px}th,td{padding:9px 11px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}th{position:sticky;top:0;background:#f4f7fc;z-index:1}td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.note{background:#fff8e9;border:1px solid #f4dfb5;border-radius:9px;padding:10px;color:#79500c;font-size:13px}.hidden{display:none!important}
+@media(max-width:760px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi b{font-size:22px}}
+@media(max-width:420px){.filters{grid-template-columns:1fr}.card{padding:12px}}
+</style></head><body>
+<header><div style="max-width:1200px;margin:auto"><h1>Northeast East Site Monthly Test Reports</h1><p>Molbio Truenat dashboard analyzer · Site, Truelab ID, test type and lab performance</p></div></header>
+<main>
+<section class="card"><h2>1. Upload dashboard export files</h2><div class="row"><input id="files" type="file" accept=".csv,.xlsx,.xls" multiple><button id="demo" class="alt">Load demo</button><button id="clear" class="alt">Reset</button></div><p class="small">You can select all 3 regional CSV exports together, or upload one Excel/CSV file. Files are processed locally in your browser. The app uses Test_status for Valid / Invalid / Error counts and does not calculate from CT1/CT2.</p><div id="status">Choose one or more dashboard files.</div></section>
+<section id="dash" class="hidden">
+<section class="card"><h2>2. Report filters</h2><div class="filters">
+<div class="field"><label>Month</label><select id="month"><option value="">All months</option></select></div>
+<div class="field"><label>Site / Lab</label><select id="site"><option value="">All sites</option></select></div>
+<div class="field"><label>Test profile</label><select id="profile"><option value="">All tests</option></select></div>
+<div class="field"><label>High invalid threshold (%)</label><input id="threshold" type="number" min="0" max="100" step=".5" value="5"></div>
+</div></section>
+<div class="grid" id="kpis"></div>
+<section class="card"><h2>3. Overall test summary</h2><div class="tablewrap"><table id="overall"></table></div></section>
+<section class="card"><h2>4. Monthly trend</h2><div class="tablewrap"><table id="monthly"></table></div></section>
+<section class="card"><h2>5. Site / laboratory performance</h2><div class="small">Valid % = Valid ÷ total tests. Invalid % = Invalid ÷ total tests. Error 5 and Error 8 are included in Errors and also shown separately. High-invalid flag uses your selected threshold.</div><div class="tablewrap" style="margin-top:9px"><table id="sites"></table></div></section>
+<section class="card"><h2>6. Truelab ID-wise test count</h2><div class="tablewrap"><table id="ids"></table></div></section>
+<section class="card"><h2>7. High-invalid sites</h2><div class="note">This is an operational invalid-result rate alert, not a clinical MTB detection sensitivity or positivity rate.</div><div class="tablewrap" style="margin-top:9px"><table id="high"></table></div></section>
+<section class="card"><h2>8. Test status details</h2><div class="tablewrap"><table id="statuses"></table></div></section>
+<div class="row" style="margin:12px 0"><button id="export">Download analyzed Excel report</button><button id="exportcsv" class="alt">Download site summary CSV</button></div>
+</section></main>
+<script>
+let records=[],allRecords=[];
+const $=x=>document.getElementById(x);
+function norm(x){return String(x??'').trim().toLowerCase()}
+function parseDate(x){let d=new Date(x);return isNaN(d)?'Unknown':d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
+function addRows(rows){for(const r of rows){let keys=Object.keys(r);let get=(...names)=>{let k=keys.find(k=>names.includes(norm(k)));return k===undefined?'':r[k]};
+let lab=get('lab_name','site name','site','laboratory','lab');let id=get('truelab_id','truelab id','machine id');let profile=get('profile_id','profile id','test type','assay');let status=get('test_status','test status','status');let result=get('test_result','test result','result');let dt=get('test_date_time','test date time','date','test date');
+if(!lab&&!id&&!profile&&!status)continue;
+let st=String(status||'').trim();let code=/^error/i.test(st)?st:'';
+records.push({site:String(lab||'Unknown site').trim(),id:String(id||'Unknown ID').trim(),profile:String(profile||'Other').trim().toUpperCase(),status:st||'Blank',result:String(result||''),date:String(dt||''),month:parseDate(dt),error:code});
+}}
+$('files').onchange=async e=>{records=[];let fs=[...e.target.files];for(let f of fs){try{let ab=await f.arrayBuffer();let wb=XLSX.read(ab,{type:'array',cellDates:true});let sh=wb.Sheets[wb.SheetNames[0]];addRows(XLSX.utils.sheet_to_json(sh,{defval:'',raw:false}));}catch(err){$('status').textContent='Could not read '+f.name+': '+err.message;return}}finish(fs.map(f=>f.name))};
+function finish(names){if(!records.length){$('status').textContent='No usable rows found. Check the dashboard column headings.';return}allRecords=records.slice();$('dash').classList.remove('hidden');fillFilters();render();$('status').textContent=allRecords.length.toLocaleString()+' records loaded from '+names.length+' file(s): '+names.join(', ')}
+function fillFilters(){let months=[...new Set(allRecords.map(x=>x.month))].sort(),sites=[...new Set(allRecords.map(x=>x.site))].sort(),profiles=[...new Set(allRecords.map(x=>x.profile))].sort();$('month').innerHTML='<option value="">All months</option>'+months.map(x=>`<option value="${x}">${x}</option>`).join('');$('site').innerHTML='<option value="">All sites</option>'+sites.map(x=>`<option>${esc(x)}</option>`).join('');$('profile').innerHTML='<option value="">All tests</option>'+profiles.map(x=>`<option>${esc(x)}</option>`).join('')}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function group(p){let x=p.toUpperCase();return x==='MTB'?'MTB':x==='MTR'?'MTR':'Other'}
+function classify(s){let x=String(s).trim().toLowerCase();if(x==='valid')return'Valid';if(x==='invalid')return'Invalid';if(x.startsWith('error'))return'Error';if(x==='indeterminate')return'Indeterminate';return'Other'}
+function stats(a){let o={total:a.length,valid:0,invalid:0,error:0,indeterminate:0,other:0,MTB:0,MTR:0,Other:0,e5:0,e8:0};a.forEach(r=>{let c=classify(r.status);if(c==='Valid')o.valid++;else if(c==='Invalid')o.invalid++;else if(c==='Error')o.error++;else if(c==='Indeterminate')o.indeterminate++;else o.other++;o[group(r.profile)]++;if(r.status.toLowerCase()==='error-5')o.e5++;if(r.status.toLowerCase()==='error-8')o.e8++});o.validPct=o.total?100*o.valid/o.total:0;o.invalidPct=o.total?100*o.invalid/o.total:0;return o}
+function pct(x){return x.toFixed(2)+'%'}
+function makeTable(id,heads,rows){$(id).innerHTML='<thead><tr>'+heads.map((h,i)=>`<th class="${i?'num':''}">${h}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map((v,i)=>`<td class="${i?'num':''}">${v}</td>`).join('')+'</tr>').join('')+'</tbody>'}
+function filtered(){return allRecords.filter(r=>(!$('month').value||r.month===$('month').value)&&(!$('site').value||r.site===$('site').value)&&(!$('profile').value||r.profile===$('profile').value))}
+function groupBy(a,key){let m=new Map();a.forEach(r=>{let k=r[key]||'Unknown';if(!m.has(k))m.set(k,[]);m.get(k).push(r)});return [...m.entries()]}
+function render(){let a=filtered(),s=stats(a),th=Number($('threshold').value)||0;
+let sites=groupBy(a,'site').map(([site,rows])=>({site,...stats(rows),ids:new Set(rows.map(x=>x.id)).size})).sort((x,y)=>y.total-x.total);
+let ids=groupBy(a,'id').map(([id,rows])=>({id,site:[...new Set(rows.map(x=>x.site))].join(', '),...stats(rows)})).sort((x,y)=>y.total-x.total);
+let mons=groupBy(a,'month').map(([month,rows])=>({month,...stats(rows)})).sort((x,y)=>x.month.localeCompare(y.month));
+$('kpis').innerHTML=[['Total tests',s.total],['Sites / labs',new Set(a.map(x=>x.site)).size],['Truelab IDs',new Set(a.map(x=>x.id)).size],['MTB tests',s.MTB],['MTR tests',s.MTR],['Other tests',s.Other],['Valid',s.valid],['Invalid',s.invalid],['All errors',s.error],['Error 5',s.e5],['Error 8',s.e8],['Indeterminate',s.indeterminate]].map(([l,v])=>`<div class="kpi"><small>${l}</small><b>${Number(v).toLocaleString()}</b></div>`).join('');
+makeTable('overall',['Metric','Count','Rate'],[['MTB',s.MTB,'—'],['MTR',s.MTR,'—'],['Other profiles',s.Other,'—'],['Valid',s.valid,pct(s.validPct)],['Invalid',s.invalid,pct(s.invalidPct)],['Errors',s.error,pct(s.total?100*s.error/s.total:0)],['Error 5',s.e5,'—'],['Error 8',s.e8,'—'],['Indeterminate',s.indeterminate,'—'],['Other / blank status',s.other,'—'],['TOTAL',s.total,'100%']]);
+makeTable('monthly',['Month','Total','MTB','MTR','Other','Valid','Invalid','Invalid %','Errors','Error 5','Error 8','Indeterminate'],mons.map(x=>[x.month,x.total,x.MTB,x.MTR,x.Other,x.valid,x.invalid,pct(x.invalidPct),x.error,x.e5,x.e8,x.indeterminate]));
+makeTable('sites',['Site / Lab','Truelab IDs','Total','MTB','MTR','Other','Valid','Valid %','Invalid','Invalid %','Errors','Error 5','Error 8'],sites.map(x=>[esc(x.site),x.ids,x.total,x.MTB,x.MTR,x.Other,x.valid,pct(x.validPct),x.invalid,pct(x.invalidPct),x.error,x.e5,x.e8]));
+makeTable('ids',['Truelab ID','Site(s)','Total','MTB','MTR','Other','Valid','Invalid','Errors','Error 5','Error 8'],ids.map(x=>[esc(x.id),esc(x.site),x.total,x.MTB,x.MTR,x.Other,x.valid,x.invalid,x.error,x.e5,x.e8]));
+let high=sites.filter(x=>x.total&&x.invalidPct>=th).sort((x,y)=>y.invalidPct-x.invalidPct);
+makeTable('high',['Site / Lab','Total tests','Invalid','Invalid %','Error 5','Error 8','Alert'],high.map(x=>[esc(x.site),x.total,x.invalid,pct(x.invalidPct),x.e5,x.e8,'HIGH INVALID']));
+let sc=groupBy(a,'status').map(([status,rows])=>[esc(status),rows.length,pct(rows.length/(a.length||1)*100)]).sort((x,y)=>y[1]-x[1]);makeTable('statuses',['Dashboard Test_status','Count','% of total'],sc);
+window.exportData={a,sites,ids,mons,s};
+}
+['month','site','profile','threshold'].forEach(k=>$(k).addEventListener('input',render));
+$('export').onclick=()=>{let d=window.exportData,wb=XLSX.utils.book_new();let add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),name);
+add('Overall Summary',[{Metric:'Total tests',Value:d.s.total},{Metric:'Sites',Value:new Set(d.a.map(x=>x.site)).size},{Metric:'Truelab IDs',Value:new Set(d.a.map(x=>x.id)).size},{Metric:'Valid',Value:d.s.valid},{Metric:'Invalid',Value:d.s.invalid},{Metric:'Errors',Value:d.s.error},{Metric:'Error 5',Value:d.s.e5},{Metric:'Error 8',Value:d.s.e8},{Metric:'Indeterminate',Value:d.s.indeterminate},{Metric:'Valid %',Value:pct(d.s.validPct)},{Metric:'Invalid %',Value:pct(d.s.invalidPct)}]);
+add('Monthly Summary',d.mons);add('Site Performance',d.sites);add('Truelab ID Counts',d.ids);add('All Test Records',d.a);XLSX.writeFile(wb,'Northeast_East_Monthly_Test_Report.xlsx')};
+$('exportcsv').onclick=()=>{let rows=window.exportData.sites,keys=['site','ids','total','MTB','MTR','Other','valid','validPct','invalid','invalidPct','error','e5','e8'];let csv=[keys.join(','),...rows.map(r=>keys.map(k=>JSON.stringify(r[k]??'')).join(','))].join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='Northeast_East_Site_Summary.csv';a.click();URL.revokeObjectURL(a.href)};
+$('clear').onclick=()=>{allRecords=[];records=[];$('files').value='';$('dash').classList.add('hidden');$('status').textContent='Choose one or more dashboard files.'};
+$('demo').onclick=()=>{allRecords=[{site:'Golaghat DTC',id:'TLQU1001',profile:'MTB',status:'Valid',month:'2026-12'},{site:'Golaghat DTC',id:'TLQU1001',profile:'MTB',status:'Invalid',month:'2026-12'},{site:'Jorhat DTC',id:'TLDU2002',profile:'MTR',status:'Error-5',month:'2026-12'},{site:'Dimapur DTC',id:'TLDX3003',profile:'MTB',status:'Error-8',month:'2026-12'}];$('dash').classList.remove('hidden');fillFilters();render();$('status').textContent='Demo data loaded.'};
+</script></body></html>
